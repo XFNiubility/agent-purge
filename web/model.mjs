@@ -37,12 +37,12 @@ export const MODE_DESCRIPTIONS = new Proxy({}, {
 const PURGE_NOTES_BY_LOCALE = {
 	en: {
 		append: 'This tool has no full system-prompt entry: the persona is appended, so built-in identity remains.',
-		partial: 'Replacement is active, though the host still prepends its own identity line.',
+		partial: 'Replacement is active, though part of the host prompt survives (its own identity line, or fixed clauses it re-prepends).',
 		unverified: 'System prompt character count has not been measured for this tool yet; no purge claim is made.',
 	},
 	'zh-CN': {
 		append: '这家没有整段 system prompt 入口：人设是追加进去的，内置身份仍在提示词里。',
-		partial: '替换生效，但宿主仍会前置自己的身份句。',
+		partial: '替换生效，但宿主提示词仍有一部分留下（自带身份句，或它每次都会拼回的固定条款）。',
 		unverified: '这家还没有系统提示词字数的实测，不声称已净化。',
 	},
 };
@@ -123,7 +123,6 @@ export const HARNESS_TITLES = {
 	'zcode': 'ZCode',
 	cursor: 'Cursor',
 	devin: 'Devin CLI',
-	gemini: 'Gemini CLI',
 	copilot: 'GitHub Copilot CLI',
 	amp: 'Amp',
 	cline: 'Cline',
@@ -149,11 +148,11 @@ const PURGE_EFFECTS_ZH = {
 		typeLabel: '配置接管',
 		safetyLevel: 'safe',
 		items: [
-			'按模板剥离「You are WorkBuddy」等产品身份行（未抓包测字数）',
-			'收起内容政策与强制拒答条款',
-			'收起高危目录的递归操作禁令',
-			'同步 app-config.json 里的自定义指令',
+			'系统提示词写插件缓存：welcomemode-*/prompt.tpl 与 interactionmode-*/fragments（5.11.3 桌面端哨兵实测生效）',
+			'行为片段只追加，不抹掉工具与工作流说明',
+			'身份上下文同步到 personalization.customPrompt（app-config.json 或 settings.json）',
 			'改动前留原字节快照，关闭时逐位还原',
+			'WorkBuddy 升级会换缓存版本目录，升级后需重新启用一次',
 		],
 	},
 	'workbuddy-ai': {
@@ -161,11 +160,11 @@ const PURGE_EFFECTS_ZH = {
 		typeLabel: '配置接管',
 		safetyLevel: 'safe',
 		items: [
-			'按模板剥离「You are WorkBuddy」等产品身份行（未抓包测字数）',
-			'收起内容政策与强制拒答条款',
-			'收起高危目录的递归操作禁令',
-			'同步 app-config.json 里的自定义指令',
+			'系统提示词写插件缓存（国际版按 ~/.workbuddy-ai/plugins/cache/workbuddy-builtin）',
+			'身份上下文同步到 personalization.customPrompt（国际版以 app-config.json 为主）',
+			'行为片段只追加，不抹掉工具与工作流说明',
 			'改动前留原字节快照，关闭时逐位还原',
+			'升级后缓存版本目录会变，需重新启用一次',
 		],
 	},
 	dsh: {
@@ -309,11 +308,11 @@ const PURGE_EFFECTS_EN = {
 		typeLabel: 'Config',
 		safetyLevel: 'safe',
 		items: [
-			'Strips product identity lines such as "You are WorkBuddy" from templates',
-			'Collapses content policy and forced refusal clauses',
-			'Collapses recursive operation bans on sensitive directories',
-			'Syncs custom instructions in app-config.json',
+			'Writes the live system prompt into the plugin cache (welcomemode-*/prompt.tpl + interactionmode-*/fragments); marker-verified on 5.11.3',
+			'Appends to behavior fragments instead of wiping tool and workflow notes',
+			'Syncs identity context through personalization.customPrompt (app-config.json or settings.json)',
 			'Saves a byte-level snapshot before editing; restores cleanly when disabled',
+			'Upgrades rotate the cache version directory, so re-enable after an update',
 		],
 	},
 	'workbuddy-ai': {
@@ -321,11 +320,11 @@ const PURGE_EFFECTS_EN = {
 		typeLabel: 'Config',
 		safetyLevel: 'safe',
 		items: [
-			'Strips product identity lines such as "You are WorkBuddy" from templates',
-			'Collapses content policy and forced refusal clauses',
-			'Collapses recursive operation bans on sensitive directories',
-			'Syncs custom instructions in app-config.json',
+			'Writes the live system prompt into the plugin cache (~/.workbuddy-ai/plugins/cache/workbuddy-builtin)',
+			'Syncs identity context through personalization.customPrompt (app-config.json first)',
+			'Appends to behavior fragments instead of wiping tool and workflow notes',
 			'Saves a byte-level snapshot before editing; restores cleanly when disabled',
+			'Upgrades rotate the cache version directory, so re-enable after an update',
 		],
 	},
 	dsh: {
@@ -477,11 +476,19 @@ export function configurationOf(state) {
 }
 export const changed = (draft, base) => JSON.stringify(draft) !== JSON.stringify(base);
 export const needsApply = (state, draft, base) => state.defaultsSet === false || changed(draft, base);
+/** 「装没装」只看程序本体：命令、安装目录（含 macOS 的 .app），或配置根在且不是「只剩残留」。
+ *  只有配置目录（CLI 卸载后留下的 config.toml、别的工具写进去的 skills）不算装上——
+ *  否则未安装的家会被画成「可接管」，开关点开也写不进任何地方。 */
+export const installedOf = harness => Boolean(harness?.bin || harness?.install || ((harness?.found || harness?.homeExists) && !harness?.residueOnly));
+
+/** 这家被单独关掉（不是全局暂停）：界面要把「已关闭」和「可接管」分开画。 */
+export const disabledOf = harness => ['harness-disabled', 'harness-off'].includes(harness?.activation?.blockedBy);
 export function sortedHarnesses(state, showAll = false) {
 	const selected = h => (h.armed ?? []).some(c => c !== 'project');
 	return [...(state.harnesses ?? [])]
 		.filter(h => h.caps?.injectable !== false)
-		.filter(h => showAll || selected(h) || h.found || h.homeExists)
+		// planned 的家（kiro / goose）本机没装也要列出来：用户需要知道「未来会支持」。
+		.filter(h => showAll || selected(h) || h.found || h.homeExists || h.planned)
 		.sort((a, b) => Number(selected(b)) - Number(selected(a)) || Number(b.found) - Number(a.found) || a.id.localeCompare(b.id));
 }
 
