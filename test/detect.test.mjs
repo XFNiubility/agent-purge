@@ -74,6 +74,23 @@ test("detect: opencode PATH 里没有时回落到常见安装落点", (t) => {
 	assert.equal(detect().opencode.bin, bin);
 });
 
+test("detect: pnpm 全局装（%LOCALAPPDATA%/pnpm）的 dsh / codex 不靠 PATH 也能认出来", (t) => {
+	const home = sandbox(t);
+	const pnpmDir = join(home, "AppData", "Local", "pnpm");
+	mkdirSync(pnpmDir, { recursive: true });
+	const codexBin = join(pnpmDir, process.platform === "win32" ? "codex.cmd" : "codex");
+	const dshBin = join(pnpmDir, process.platform === "win32" ? "dsh.cmd" : "dsh");
+	writeFileSync(codexBin, "", "utf8");
+	writeFileSync(dshBin, "", "utf8");
+	mkdirSync(join(home, ".codex"), { recursive: true });
+	writeFileSync(join(home, ".codex", "config.toml"), "", "utf8");
+
+	assert.equal(detect().codex.bin, codexBin);
+	assert.equal(detect().codex.found, true);
+	assert.equal(detect().dsh.bin, dshBin);
+	assert.equal(detect().dsh.found, true);
+});
+
 test("detect: 什么都没装时 opencode 仍是未安装", (t) => {
 	sandbox(t);
 	assert.equal(detect().opencode.found, false);
@@ -130,6 +147,71 @@ test("detect: WorkBuddy AI 国际版靠 ~/.workbuddy-ai 认出来，并把配置
 	assert.equal(wbAi.found, true);
 	assert.equal(wbAi.home, cfg);
 	assert.equal(detect().workbuddy.found, false, "国际版配置根不应触发国内版命中");
+});
+
+test("detect: WORKBUDDY_CONFIG_DIR 指向国际版目录时国内版不采信，回落 ~/.workbuddy（#39）", (t) => {
+	const home = sandbox(t);
+	const aiCfg = join(home, ".workbuddy-ai");
+	mkdirSync(aiCfg, { recursive: true });
+	writeFileSync(join(aiCfg, "settings.json"), "{}\n", "utf8");
+	const cnCfg = join(home, ".workbuddy");
+	mkdirSync(cnCfg, { recursive: true });
+	writeFileSync(join(cnCfg, "settings.json"), "{}\n", "utf8");
+
+	const saved = process.env.WORKBUDDY_CONFIG_DIR;
+	process.env.WORKBUDDY_CONFIG_DIR = aiCfg;
+	t.after(() => {
+		if (saved === undefined) delete process.env.WORKBUDDY_CONFIG_DIR;
+		else process.env.WORKBUDDY_CONFIG_DIR = saved;
+	});
+
+	const wb = detect().workbuddy;
+	assert.equal(wb.home, cnCfg, "国际版目录不能污染国内版配置根");
+	assert.equal(wb.homeExists, true);
+});
+
+test("detect: WORKBUDDY_CONFIG_DIR 指向 .workbuddy 时照常采信", (t) => {
+	const home = sandbox(t);
+	const cfg = join(home, ".workbuddy");
+	mkdirSync(cfg, { recursive: true });
+	writeFileSync(join(cfg, "settings.json"), "{}\n", "utf8");
+
+	const saved = process.env.WORKBUDDY_CONFIG_DIR;
+	process.env.WORKBUDDY_CONFIG_DIR = cfg;
+	t.after(() => {
+		if (saved === undefined) delete process.env.WORKBUDDY_CONFIG_DIR;
+		else process.env.WORKBUDDY_CONFIG_DIR = saved;
+	});
+
+	const wb = detect().workbuddy;
+	assert.equal(wb.home, cfg, "指向国内版自己的 .workbuddy 照常采信");
+	assert.equal(wb.homeExists, true);
+
+	const custom = join(home, "my-wb-config");
+	mkdirSync(custom, { recursive: true });
+	process.env.WORKBUDDY_CONFIG_DIR = custom;
+	assert.equal(detect().workbuddy.home, custom, "与对方产品无关的自定义目录照常采信");
+});
+
+test("detect: WORKBUDDY_AI_CONFIG_DIR 指向国内版目录时国际版不采信，回落 ~/.workbuddy-ai（#39）", (t) => {
+	const home = sandbox(t);
+	const cnCfg = join(home, ".workbuddy");
+	mkdirSync(cnCfg, { recursive: true });
+	writeFileSync(join(cnCfg, "settings.json"), "{}\n", "utf8");
+	const aiCfg = join(home, ".workbuddy-ai");
+	mkdirSync(aiCfg, { recursive: true });
+	writeFileSync(join(aiCfg, "settings.json"), "{}\n", "utf8");
+
+	const saved = process.env.WORKBUDDY_AI_CONFIG_DIR;
+	process.env.WORKBUDDY_AI_CONFIG_DIR = cnCfg;
+	t.after(() => {
+		if (saved === undefined) delete process.env.WORKBUDDY_AI_CONFIG_DIR;
+		else process.env.WORKBUDDY_AI_CONFIG_DIR = saved;
+	});
+
+	const wbAi = detect()["workbuddy-ai"];
+	assert.equal(wbAi.home, aiCfg, "国内版目录不能污染国际版配置根");
+	assert.equal(wbAi.homeExists, true);
 });
 
 test("detect: 桌面端装在 F 盘（不在任何默认目录）也能靠盘符扫到", (t) => {
